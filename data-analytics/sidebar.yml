@@ -170,6 +170,35 @@ entries:
         url: /data-analytics/dremio-lakehouse-use-cases.html
       - title: "Conclusion"
         url: /data-analytics/dremio-lakehouse-conclusion.html
+  - title: "Best practice guidelines: Starburst on NetApp StorageGRID"
+    pdf-filename: "Best Practice Guidelines Starburst on NetApp StorageGRID"
+    entries:
+      - title: "Executive summary"
+        url: /data-analytics/starburst-ra-executive-summary.html
+      - title: "Solution overview"
+        url: /data-analytics/starburst-ra-solution-overview.html
+      - title: "Recommended architecture"
+        url: /data-analytics/starburst-ra-recommended-architecture.html
+      - title: "Design decisions"
+        url: /data-analytics/starburst-ra-design-decisions.html
+      - title: "Design guidance by outcome"
+        url: /data-analytics/starburst-ra-design-guidance.html
+      - title: "Sizing and scaling guidance"
+        url: /data-analytics/starburst-ra-sizing-scaling.html
+      - title: "Conclusion"
+        url: /data-analytics/starburst-ra-conclusion.html
+      - title: "Appendix A. Supporting evidence: use cases and test results"
+        url: /data-analytics/starburst-ra-appendix-a-use-cases.html
+      - title: "Appendix B. Technology requirements"
+        url: /data-analytics/starburst-ra-appendix-b-technology.html
+      - title: "Appendix C. Deployment procedures"
+        url: /data-analytics/starburst-ra-appendix-c-deployment.html
+      - title: "Appendix D. Solution verification"
+        url: /data-analytics/starburst-ra-appendix-d-verification.html
+      - title: "Where to find additional information"
+        url: /data-analytics/starburst-ra-additional-information.html
+      - title: "Version history"
+        url: /data-analytics/starburst-ra-version-history.html
 #        
   - title: "Different solutions for different analytics strategies"
     pdf-filename: "Different Solutions for Different Analytics Strategies Solution Brief"

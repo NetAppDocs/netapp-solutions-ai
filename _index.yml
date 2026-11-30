@@ -71,6 +71,8 @@ indexpage:
           url: /data-analytics/stgr-splunkss-introduction.html
         - title: "Dremio lakehouse with NetApp storage"
           url: /data-analytics/dremio-lakehouse-introduction.html
+        - title: "Best practice guidelines: Starburst on NetApp StorageGRID"
+          url: /data-analytics/starburst-ra-executive-summary.html
 #
     - title: "Solution requests and feedback"
       links:

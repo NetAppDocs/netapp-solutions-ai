@@ -1,0 +1,16 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-appendix-d-verification.html
+keywords: verification, starburst, storagegrid
+summary: Solution verification and its test results.
+---
+
+= Appendix D. Solution verification
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+Because of the large amount of content, solution verification and its test results will be provided in a separate document in the future. For more information, refer to that document (link to be added). Until then, the details follow in this section.

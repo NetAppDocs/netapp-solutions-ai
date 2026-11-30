@@ -1,0 +1,372 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-appendix-a-use-cases.html
+keywords: use cases, test results, data mesh, data federation, multi-engine, lakeops, gpu, starburst, storagegrid
+summary: The evidence behind the recommendations: five use cases with their goals, design conditions, deployment procedure and results.
+---
+
+= Appendix A. Supporting evidence: use cases and test results
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+This appendix holds the evidence behind the recommendations. Each of the five use cases has its goals, the conditions it was designed for, the deployment procedure and the results, with what each result means for you.
+
+== Data mesh with NetApp StorageGRID global namespace and ILM policy
+
+*Use case:* Data mesh lets each business domain own its data and publish it as a product that other domains can find and query. The risk is that every consumer builds its own copy, which adds data movement, operating work and numbers that disagree. In this use case, one team (lending) publishes one Iceberg table, mesh.lending.loan_portfolio, to one StorageGRID bucket, sbntapmesh. The bucket spans three sites and has one name and one endpoint. A second team (wholesale lending analysts) finds the table in the shared Starburst catalog and queries it live. A third team (retail) can see nothing until it is granted access. Nobody makes a copy.
+
+Two controls work together. Starburst decides who may read the table, and StorageGRID ILM decides where the files sit. Small metadata files get a full copy at each of the three sites, and large data files use erasure coding 2{plus}1 across the sites. Governance and placement are separate, and you can see both: Starburst shows who can read, and Grid Manager shows where each file sits.
+
+The following figure shows the producer, the two consumer teams, Starburst Enterprise, the shared catalog and the three-site StorageGRID grid.
+
+.Data mesh: one governed table in one StorageGRID bucket, read in place by the team that was granted access.
+image::starburst-ra-data-mesh.png["Data mesh architecture: a wholesale lending analyst and a retail analyst send SQL to Starburst Enterprise; access grants allow the wholesale role to read mesh.lending.loan_portfolio and give the retail role no access; Starburst reads the bucket sbntapmesh through one S3 endpoint of a three-site NetApp StorageGRID grid whose ILM policy keeps three copies of metadata files and erasure codes large data files 2{plus}1."]
+
+=== Goals
+
+* Publish a domain table once, as a governed data product, with no duplicate data mart.
+* Let only the right team read it, with access given to a job role, not to a person.
+* Keep consumers read-only, so wide sharing carries no risk of accidental change.
+* Place files by rule: metadata for fast planning and site-loss safety, bulk data for lower capacity cost.
+* Give every site one bucket name and one path, with no per-site copies to reconcile.
+
+=== Conditions the solution is designed for
+
+* A producer team and consumer teams share one Starburst platform and one StorageGRID grid.
+* The grid has three sites with storage pools dc1, dc2 and dc3. The bucket uses the strong-global consistency level, so all sites agree before a write is acknowledged. This level needs every site reachable, so writes can fail during a site outage.
+* The ILM policy is in place before the first load, with the metadata rule ahead of the data rule. Data files over 1 MB are erasure coded, and smaller files keep three full copies.
+* Access is controlled by Starburst roles, and table grants are made in the Starburst web UI or REST API.
+* The tested table is small: 1,500,000 rows in one 12.48 MB data file.
+
+=== Deployment procedure
+
+The steps are in the Deployment procedures section. The order matters, because ILM places an object when it is written.
+
+[arabic]
+. Run the pre-check: put a 2 MB object to a /data/ key and confirm the grid accepts it.
+. Confirm that the mesh catalog uses the Glue API metastore and the StorageGRID S3 endpoint.
+. Create the bucket sbntapmesh in Tenant Manager and set its consistency level to strong-global.
+. In Grid Manager create three ILM rules (iceberg-metadata, iceberg-data, iceberg-default), all with Dual commit, then policy iceberg-policy with that order. Simulate it, activate it and set the policy tag iceberg on the bucket before any data is loaded.
+. The lending team creates the schema and the table, and loads 1,500,000 rows with INSERT ... SELECT.
+. Create the roles wholesale_lending_analyst and retail_analyst, and grant SELECT and SHOW on the table to the wholesale role in the Starburst web UI or REST API.
+. Verify access (the analyst queries, the retail role is refused, INSERT and DROP are refused) and placement (metadata replicas, erasure-coded data file, same object from each site endpoint).
+
+=== Results
+
+The table below gives each question we asked, what we found and what it means for you.
+
+[width="100%",cols="25%,36%,39%",options="header",]
+|===
+|What we wanted to know |What we found |What it means for you
+|Can Starburst use the grid as the one shared copy of a data product? |Starburst created the table and loaded 1,500,000 rows through the StorageGRID endpoint. The bucket listing and Starburst's own file list for the table agree. |The data product lives once, on your own S3 storage, and Starburst serves it without a separate data mart.
+|Does ILM place the files the way the data needs? |In Grid Manager (Object metadata lookup), a metadata file and the .stats file each have three replicas, one at each of dc1, dc2 and dc3. A 12.48 MB data file is erasure coded 2{plus}1 (profile 3sites-4plus2) across the sites. |Every site holds the metadata, and large data files use erasure coding instead of a full copy at each site. Grid Manager shows where any object sits, so you can check a placement rule instead of trusting it.
+|Can I give one team access to a table and keep other teams out? |Before the grant the mesh catalog is not listed and a SELECT is denied. After the table-level grant, the wholesale analyst lists the table and counts 1,500,000 rows. The retail role is refused. |You grant access per table and per role in Starburst, so you can publish a data product to one consumer group without exposing the rest of the mesh.
+|Can a consumer damage the shared copy? |The analyst's INSERT and DROP TABLE were both refused, and the count stayed 1,500,000. |Read-only consumers cannot change or delete the data product, so one team's mistake does not reach the others. Keep the bucket key away from consumers, because Starburst roles do not apply to direct S3 access.
+|Can clients at different sites use one bucket name? |A head-object call for one metadata object from two site endpoints returned the same size (3,802 B) and the same ETag. |Clients at different sites use one bucket name and get the same object, so there is no per-site copy of the table to keep in step.
+|===
+
+== Data federation in risk analytics with StorageGRID
+
+*Use case.* Risk analytics needs historical lake data and a live reference source together. Copying both into one warehouse adds ETL jobs, delay and numbers that disagree. In this use case, the risk team keeps 1,000,000 credit exposures as an Iceberg table in the StorageGRID bucket risk-golden. Starburst joins that table with a live PostgreSQL table in one SQL statement, without ETL or copies.
+
+*Two safety rules.* Object Lock on risk-golden stops the table files from being deleted or overwritten. A separate unlocked bucket, risk-branch, lets other teams work on copies without touching the golden data.
+
+.Data federation: one SQL query joins locked Iceberg risk data on StorageGRID with a live PostgreSQL table.
+image::starburst-ra-data-federation.png["Data federation: a risk analyst sends one SQL query to Starburst Enterprise, which joins the Iceberg table mesh.risk.exposures (1,000,000 rows in the Object Lock bucket risk-golden on StorageGRID) with the live PostgreSQL table account_mapping read through the read-only role starburst_ro; working copies go to the unlocked bucket risk-branch."]
+
+=== Goals
+
+* Join historical risk data on StorageGRID with a live PostgreSQL table, with no ETL job and no data mart.
+* Let each source filter what it is good at, so only the needed rows travel (pushdown).
+* Keep the golden data from being deleted or changed, while it stays queryable like any other table.
+* Give teams a place to experiment on copies that does not touch the golden data.
+
+=== Conditions the solution is designed for
+
+* A risk team, a database owner and analysts share one Starburst platform and one StorageGRID grid.
+* StorageGRID 12.1 or later with a tenant that can create an Object Lock bucket and a work bucket.
+* Starburst Enterprise 2026.6.0 or later on Kubernetes, with an Iceberg catalog on the StorageGRID endpoint.
+* A PostgreSQL source reached through a read-only role, so the database owner keeps full control.
+
+=== Deployment procedure
+
+The steps, in order. The order matters.
+
+[arabic]
+. Create the bucket risk-golden with Object Lock and set the default retention (Governance, 1 day) before any data is loaded.
+. In PostgreSQL, create the read-only role starburst_ro so the database owner decides what Starburst can read.
+. Add the risk_pg catalog to Starburst.
+. Create the Iceberg schema and table and load 1,000,000 rows into risk-golden.
+. Run the federated join and cross-check it with queries against one source each.
+. Read the query plans and EXPLAIN ANALYZE to see the pushdown.
+. Try to delete a locked version and to shorten its retention.
+. Create working copies in the unlocked bucket risk-branch.
+
+=== Results
+
+The table below gives each question we asked, what we found and what it means for you.
+
+[width="100%",cols="25%,36%,39%",options="header",]
+|===
+|What we wanted to know |What we found |What it means for you
+|Can the risk data sit on StorageGRID and still be queried like any other source? |Starburst created the table and loaded 1,000,000 rows into risk-golden through the StorageGRID endpoint. |The risk data stays on your own S3 storage in the open Iceberg format, and Starburst reads it where it is.
+|Is a join across Iceberg and a live PostgreSQL table correct? |One statement returned 910,000 joined rows. 90,000 Iceberg rows have no account in PostgreSQL. Counts and sums match independent single-source queries. |You get one answer from two systems with no ETL job and no copy. The 90,000 rows with no account show up in the same query, so you can check them for missing accounts.
+|Does the engine push work down to each source? |The filter ran in PostgreSQL, which returned 5,000 of 100,000 rows. The dynamic filter did not reduce the Iceberg scan. |A filter on the live table cuts what crosses the network. Plan on the Iceberg table being scanned in full, which is where StorageGRID read throughput matters.
+|Can the golden data be erased or rewritten? |Deleting a locked version and shortening its retention were both refused (AccessDenied). |An ordinary credential cannot erase or rewrite the golden copy during the retention period. Only a user with the Governance bypass permission can override it, and Compliance mode allows no override.
+|Can other teams work without touching the golden data? |CTAS (CREATE TABLE AS SELECT) copied 1,000,000 rows with the same sum. INSERT, UPDATE and DELETE worked on the copy in risk-branch, and the golden table was unchanged. |Teams build and change their own tables in the unlocked bucket, and the locked golden table stays the single source of truth.
+|===
+
+== Multi-engine access to one Iceberg data copy
+
+*Use case.* Teams want to pick the best engine for each job (SQL, batch, streaming) without keeping a separate copy of the data for each one. In this use case, one Iceberg table, mx.events, lives in one StorageGRID bucket, mx-iceberg. Starburst (SQL analytics), Spark (batch) and Flink (streaming) all read and write it.
+
+*Per-engine identity.* Each engine has its own StorageGRID identity. The identity key can do nothing on S3 by itself. It can only call STS AssumeRole to get a short-lived session with the rights for that engine.
+
+.Multi-engine access: Starburst, Spark and Flink use one Iceberg table in one StorageGRID bucket, each with its own short-lived credentials.
+image::starburst-ra-multi-engine.png["Multi-engine access: Starburst, Spark and Flink, each with its own StorageGRID identity, get short-lived STS sessions and read and write one Iceberg table in the bucket mx-iceberg through one S3 and STS endpoint, with a shared control-plane Glue catalog, an ILM policy and an audit log that names each engine."]
+
+=== Goals
+
+* Let every engine read the same table and get the same answer.
+* Make a write by one engine visible to the others after commit, with one snapshot history.
+* Limit read and write rights per engine at the storage, not only inside the engine.
+* Keep concurrent writers safe, with no lost or doubled rows.
+* Attribute every request in the audit log to the engine that made it.
+
+=== Conditions the solution is designed for
+
+* Starburst, Spark and Flink share one catalog, the control-plane Glue API, so each finds the table by name.
+* StorageGRID answers S3 and STS on the same endpoint, with one identity and one trust policy per engine.
+* The table is created once, from one engine, before any other engine writes.
+
+=== Deployment procedure
+
+The steps, in order. The order matters.
+
+[arabic]
+. Create the bucket mx-iceberg, the ILM rules, and four users in five groups on StorageGRID.
+. Prove the rights and STS with the AWS CLI before touching an engine.
+. Build the Spark and Flink images with the Iceberg and S3 libraries.
+. Create one Starburst catalog per identity.
+. Create the table once from Starburst.
+. Attach Spark and Flink to the same catalog and check the same table and the same answer.
+. Write from each engine and check that the others see the commits.
+. Test rights through the engines and run concurrent writers.
+. Read the audit log and check that every request names its engine.
+
+=== Results
+
+The table below lists what the test showed. Each row is limited to what was run.
+
+[width="100%",cols="25%,36%,39%",options="header",]
+|===
+|*What we wanted to know* |*What we found* |*What it means for you*
+|Can every engine rely on one copy of the table? |Starburst, Spark and Flink read mx.events (about 5,900 rows) and returned an identical count and sum from four read paths. |You can add or change engines without copying data or reconciling answers.
+|Does a write by one engine reach the others? |Each engine wrote and the other two read it, on one snapshot chain and one table prefix. A commit was visible within one 18 s sampling interval, which is an upper bound. |Teams on different engines work from the same current data, with no sync job between them.
+|Can each engine be limited to what it needs? |Keys alone were refused on all five calls. The reader could not write, Flink could not delete, and every identity was refused outside the mx-iceberg bucket. |StorageGRID enforces the rights, so a mistake in one engine stays inside that engine's role.
+|Do concurrent writers stay correct, and what must I set up? |Four parallel Starburst inserts ran while Spark and Flink also wrote to the same table. A conflict happens when two engines commit at the same moment: the first commit wins and the other is rejected. Each engine retried on its own and every insert succeeded, with no lost or doubled row and no fork. Losing writers left unreferenced metadata files (11 in one run). |Engines need no locks or custom retry code. With many writers on one table, raise the table's commit retry count (commit.retry.num-retries). Schedule remove_orphan_files with a retention longer than your longest write, so it never removes files of a commit still in progress.
+|Can we show which engine touched the data? |In the StorageGRID audit log for mx-iceberg, 7,801 requests were each attributed to an engine, and the AssumeRole calls were logged. Refused requests are not in the log. |You can answer an auditor's question about who read or wrote the data. Denied attempts did not appear in the audit log, so collect the engine logs if you need to see them.
+|===
+
+== Table maintenance with Starburst LakeOps on StorageGRID
+
+*Use case.* Iceberg tables collect many small files when data arrives in small batches, and many small delete files when rows are deleted. Small files slow queries, and cleaning them up by hand means writing and scheduling maintenance jobs. In this use case, Starburst LakeOps runs the maintenance. It merges the small files of a registered Iceberg table into larger ones (compaction) and removes the delete files that are left behind. It does this on StorageGRID storage that stays on the customer's own grid. The lab test used two tables in the bucket lakeops-iceberg: lakeops.maint_test.compaction_target, with 10 one-row inserts, and lakeops.maint_test.mixed_ops, with 36 inserts and 4 deletes.
+
+*Separate test setup.* LakeOps ran in its own namespace, lakeops, on Starburst Enterprise. The LakeOps portal, its PostgreSQL database, the LakeOps service and a catalog Starburst Enterprise run there. LakeOps and the catalog Starburst Enterprise use a StorageGRID key that is limited to the bucket lakeops-iceberg.
+
+.Table maintenance: LakeOps compacts small Iceberg files in a StorageGRID bucket, using a key limited to that bucket.
+image::starburst-ra-lakeops-maintenance.png["Table maintenance: Starburst LakeOps (portal, coordinator and two workers, in the namespace lakeops) registers the Iceberg catalog, reads table metadata, and compacts 10 small data files into 1 in the StorageGRID bucket lakeops-iceberg, using a key limited to that bucket; another bucket is refused with AccessDenied."]
+
+=== Goals
+
+* Merge many small Iceberg files into fewer larger files automatically, with no hand-written maintenance job.
+* Keep tables with many inserts and deletes compact and remove the delete files that compaction leaves behind.
+* Keep the data on the customer's own StorageGRID storage, in open Iceberg files.
+* Limit what the maintenance service can reach to one bucket.
+* Manage catalogs and table maintenance from one portal.
+* Test next to production without changing production.
+
+=== Conditions the solution is designed for
+
+* A Kubernetes cluster with a separate namespace for LakeOps, and Starburst Enterprise 2026.6.0 or later for the portal, the LakeOps service and the catalog Starburst Enterprise.
+* A StorageGRID 12.1 or later tenant that can create a bucket and a user whose policy is limited to that bucket.
+* Pods that reach each other and the S3 endpoint by full in-cluster DNS names. On the lab nodes with two network interfaces, host routes were needed.
+* The tables are registered for maintenance in the portal. The tested tables are small: one with 10 files of one row each, and one with 565 rows after 36 inserts and 4 deletes.
+
+=== Deployment procedure
+
+The steps, in order. The order matters.
+
+[arabic]
+. Check the cluster and the production release first, read-only.
+. In StorageGRID, create the bucket lakeops-iceberg, a group with a policy limited to it, and a user and key. Check that another bucket is refused.
+. Store the key in a Kubernetes secret in the lakeops namespace and install PostgreSQL for the portal.
+. Install the portal (Starburst Enterprise) and check its livez and readyz endpoints.
+. Install LakeOps (the icehouse chart): one coordinator and two workers.
+. Install the catalog Starburst Enterprise with catalog.management=LIVE and register it as a backend in the portal.
+. If the nodes have two network interfaces, fix pod-to-pod routing (full DNS names; host routes in the lab).
+. Create the Iceberg catalog lakeops and register it for maintenance in the portal.
+. Create the table and insert 10 rows one by one, which gives 10 data files.
+. Restart the LakeOps coordinator and workers together, then watch the file count and the coordinator log.
+. Check that the rows are intact after compaction.
+. Create a second table, insert 5 batches of 100 rows and 20 single rows, and record the row count and the files.
+. Delete rows and insert more, then record the row count, the sums and the files, including the position-delete files.
+. Watch the file counts for 12 minutes, then restart the coordinator and workers together and check the rows and the files.
+. Restart a second time so that the dangling-delete cleanup removes the leftover delete files, and check the rows and the files.
+
+=== Results
+
+The table below gives each question we asked, what we found and what it means for you.
+
+[width="100%",cols="25%,36%,39%",options="header",]
+|===
+|What we wanted to know |What we found |What it means for you
+|Can maintenance run with a key limited to one bucket? |Put, get and delete worked in lakeops-iceberg with the scoped key. The other bucket we tried returned AccessDenied. |LakeOps does not need a grid-wide key. Give it a key and policy for the buckets it maintains, so it cannot reach buckets outside that policy.
+|Does LakeOps start cleanly and register a catalog? |The portal live and ready endpoints returned 200. The portal, the LakeOps coordinator, two workers and the catalog Starburst Enterprise were Running on 2026.6.0 or later. Registering the lakeops catalog through the portal API returned HTTP 201, and SHOW CATALOGS lists it. |Setup is one registration call against your Iceberg catalog, with no copy of the data.
+|Are small files merged without changing the data? |Ten single-row inserts made 10 data files. After the restart there was 1 data file with the same 10 rows and a sum of x of 45. The coordinator log showed no storage-denied lines. |Files from trickle inserts or frequent loads are merged into one with no change to the answers, using only the scoped key.
+|When does LakeOps pick up a table that is loaded after it started? |The planner plans a table once, when it first sees it. A table loaded after the planner started stayed at 10 files for 4 minutes, and at 36 data files and 12 delete files for 12 minutes in the second test. After the restart it compacted. |Restart the LakeOps coordinator and workers together after you load a new table. Put this in the load runbook, or the table keeps its small files.
+|Does it cope with a table that has inserts and DELETE statements mixed? |mixed_ops (25 inserts, 3 deletes, 11 more inserts and 1 more delete) had 36 data files, 12 delete files and 565 rows. After a restart it had 1 data file with the same 565 rows, sum(val) 27,940, sum(id) 694,140 and the same split by group, and the deleted rows were not carried into the new file. 10 delete files were left, and a second restart removed them (delete_files_removed=10). That cleanup did not run again by itself in the 9 minutes between the restarts. |Compaction keeps the answers correct on a table with row-level deletes. It took two passes to clear the delete files, so check the delete-file count after maintenance and run it again if some remain.
+|===
+
+*What the LakeOps portal shows.* The portal page of a table reports what LakeOps did to it, and the two figures below show the two tested tables. For compaction_target, the page shows 10 files compacted, 1 current data file, 0 delete files and 0 errors; the compaction removed 10 files and added 1. For mixed_ops, it shows 36 files compacted, 1 current data file, 565 records and 0 errors; the compaction removed 36 files and added 1. The page still lists 10 delete files, the 10 left after compaction, which the dangling-delete cleanup removed after a second restart. Both pages also list snapshot expiration, manifest file rewrite and orphan file removal; the test did not check their results.
+
+
+.LakeOps portal, table compaction_target: 10 data files compacted into 1, no errors.
+image::starburst-ra-lakeops-portal-compaction-target.png["LakeOps portal page for the table compaction_target: table size 276 B, record count 10, 10 files compacted in the last 30 days, 0 B storage reclaimed, 0 errors; 1 current data file, 0 delete files, 3 snapshots; compaction removed 10 files and added 1; snapshot expiration, manifest file rewrite and orphan file removal are listed; a chart shows 10 data files compacted"]
+
+
+.LakeOps portal, table mixed_ops: 36 files compacted into 1 data file, no errors.
+image::starburst-ra-lakeops-portal-mixed-ops.png["LakeOps portal page for the table mixed_ops: table size 13.8 kB, record count 565, 36 files compacted in the last 30 days, 0 B storage reclaimed, 0 errors; 1 current data file, 10 delete files, 3 snapshots; compaction removed 36 files and added 1; snapshot expiration, manifest file rewrite and orphan file removal are listed; charts show 36 data files compacted and the delete files compacted"]
+
+== GPU-accelerated SQL analytics with StorageGRID
+
+*Use case.* Analytics teams ask whether GPUs make SQL on a data lakehouse faster, and by how much. This use case answers on Iceberg tables in StorageGRID, with one test. The test compares one CPU worker with one NVIDIA A100 worker on TPC-H at scale factors 100, 200 and 300. It ran on the CPOC (customer proof of concept) lab RKE2 Kubernetes cluster and read Iceberg tables in the StorageGRID grid. The DGX A100 joined the cluster as a tainted GPU node. Both engines ran Starburst Enterprise 2026.6.0.
+
+*GPU test (TPC-H).* Starburst Enterprise with GPU execution (an NVIDIA DGX A100 with 8 A100 40 GB GPUs) and the same release without GPUs run the 22 TPC-H queries on the same Iceberg tables in StorageGRID. The test compares one CPU worker with one A100 worker at scale factors 100, 200 and 300, with one query stream, and checks that the two engines return equal results.
+
+*GPU test setup.* The DGX A100 (host s5: 2 AMD EPYC 7742, 1 TiB memory, Ubuntu 24.04) joined the existing RKE2 cluster as a tainted GPU node. The NVIDIA GPU Operator v26.7.2 exposed its 8 GPUs (the host driver 580.159.03 was already installed). Two Starburst Enterprise releases ran side by side: sep-cpu (one worker on the Lenovo SR630 node s2, 2 Xeon Gold 5218R, 40 cores, 755 GiB) and sep-gpu (one worker on s5 with one A100). Both read the Iceberg tables in the StorageGRID bucket tpch-3tb-iceberg through the Iceberg JDBC catalog iceberg_nocache. One release ran at a time.
+
+The following figure shows the network of the NetApp CPOC environment, where the GPU test ran. The Lenovo servers s1 to s4 and the DGX A100 (s5) connect to the Data/Client network (192.168.122.0/24, 100 Gb), and s1 to s4 also have a management link on the POC network (10.61.122.0/24). The AFF A250 serves NFS on the Data/Client network. The StorageGRID nodes connect to the Data/Client, Grid (192.168.0.0/24) and Admin (192.168.2.0/24) networks, and the S3 endpoint is `+https://cpoccloud.com:10443/+`
+
+.CPOC network connectivity: servers, DGX A100, AFF A250 and StorageGRID nodes on four networks.
+image::starburst-ra-cpoc-network.png["Network connectivity of the NetApp CPOC environment, where the GPU test ran, drawn with NetApp network icons. Each of the four networks is shown as a switch icon. The POC network (10.61.122.0/24, 1 Gb) carries management for servers s1 to s4 (Lenovo SR630, 10.61.122.151 to .154) and the jumphost. The DGX A100 (s5) has a separate 1 Gb management connection. The Data/Client network (192.168.122.0/24, 100 Gb) connects s1 to s4 (192.168.122.151 to .154), the DGX A100 (192.168.122.158), the AFF A250 (ONTAP 9.19.1, NFS) and the StorageGRID nodes. StorageGRID 12.1.0 (tenant POC5856, S3 endpoint `+https://cpoccloud.com:10443/+`) has Gateway Node sg1200-1 with a 1.86 TB cache, Admin Node sg1000-3, six SGF6212 and three SGF6112 all-flash storage nodes. The Grid network (192.168.0.0/24, 100 Gb) and the Admin network (192.168.2.0/24, 100 Gb) connect the StorageGRID nodes."]
+
+.GPU vs CPU test: one CPU worker and one A100 worker, Iceberg data on StorageGRID .
+image::starburst-ra-gpu-cpu-test-architecture.png["Architecture of the GPU vs CPU test: one RKE2 Kubernetes cluster. The CPU release sep-cpu runs one worker on node s2 (32 CPU limit) with the coordinator on s1; the GPU release sep-gpu runs one worker pod on the DGX A100 node s5 using one A100 40 GB GPU, with the other 7 GPUs idle. Both read Iceberg tables (schemas tpch_sf100, tpch_sf200, tpch_sf300) in the StorageGRID bucket tpch-3tb-iceberg through the Iceberg JDBC catalog; one release runs at a time."]
+
+.Test B: one CPU worker against one A100 worker on the same Iceberg tables.
+image::starburst-ra-gpu-cpu-one-query.png["How one query runs in the one-worker comparison: the coordinator plans the query, then one CPU worker (32-core pod limit on a 40-core node, 120 GB query memory) or one A100 worker (gpu_execution_enabled=true, GPU memory pool 38.87 GB) runs it. Sum of the 22 query times: CPU 132 s at sf100, 262 s at sf200, 400 s at sf300; GPU 140 s, 167 s and 302 s. No query failed on either engine (0 of 22 at each scale). Both read the same Iceberg tables on StorageGRID."]
+
+=== Goals
+
+* Find where GPU-accelerated Starburst runs TPC-H SQL faster than CPU-only Starburst on the same Iceberg tables in StorageGRID, and where it does not.
+* Compare one CPU worker with one A100 worker at scale factors 100, 200 and 300, with one query stream, to separate the engine from the cluster size.
+* Check that both engines return equal results for every query that both finish.
+* Record the failures of each engine and their causes.
+
+=== Conditions the solution is designed for
+
+* An external PostgreSQL database for the Iceberg JDBC catalog.
+* A Kubernetes cluster with a GPU node: a DGX A100 or another host with NVIDIA GPUs and the NVIDIA driver installed on the host.
+* The NVIDIA GPU Operator (v26.7.2 in the lab) with the device plugin, and a node label and taint (starburst/pool=gpu and nvidia.com/gpu in the lab) so that only the GPU release runs there.
+* A pod network path between the GPU node and the other nodes.
+* A Starburst license and access to the Starburst registry for the Starburst Enterprise 2026.6.0 images.
+* An Iceberg JDBC catalog and a StorageGRID bucket (tpch-3tb-iceberg) with the TPC-H tables loaded: scale factors 100, 200 and 300.
+
+=== Deployment procedure
+
+The steps, in order. The order matters.
+
+[arabic]
+. For the GPU test, join the DGX A100 (s5) to the RKE2 cluster as an agent node with the label starburst/pool=gpu and the taint nvidia.com/gpu=true:NoSchedule, and fix the pod network between s5 and the other nodes.
+. Install the NVIDIA GPU Operator v26.7.2 with driver.enabled=false and toolkit.enabled=false (the host driver and container runtime are used), and check that s5 offers 8 nvidia.com/gpu.
+. Install the CPU release sep-cpu (one worker, on s2) and the GPU release sep-gpu (one worker on s5 with one A100) from the same Starburst Enterprise 2026.6.0 chart and values, with the Iceberg JDBC catalog iceberg_nocache.
+. Turn on GPU execution: set the hidden session property gpu_execution_enabled=true in every GPU session.
+. Load tpch_sf100, tpch_sf200 and tpch_sf300 with CREATE TABLE AS from the Starburst tpch generator and compare the row counts with the generator.
+. Run the 22 queries with one stream on each release at scale factor 100 (3 runs), 200 (2 runs) and 300 (2 runs), then compare the results.
+
+=== Results
+
+*One CPU worker against one A100 worker (TPC-H, scale factors 100, 200 and 300).* The table lists sums of query times.
+
+[width="99%",cols="17%,16%,16%,16%,16%,19%",options="header",]
+|===
+|Scale factor >|CPU, 1 worker (s) >|GPU, 1 worker (s) >|CPU time / GPU time >|Failed runs, CPU / GPU |Queries counted
+|sf100 >|132 >|140 >|0.94 >|0 / 0 |22 (mean of 3 runs)
+|sf200 >|262 >|167 >|1.57 >|0 / 0 |22 (mean of 2 runs)
+|sf300 >|400 >|302 >|1.33 >|0 / 0 |22 (mean of 2 runs)
+|===
+
+*What the numbers show.* The times are sums of query times, not wall times of the whole run. At each scale factor, the results matched on all 22 queries. The GPU was faster at scale factor 200 (1.57 times) and at scale factor 300 (1.33 times), and slower at scale factor 100 (0.94 times). At scale factor 200 the GPU was faster on 13 of the 22 queries, and at scale factor 300 on 10. Q9 and Q13 explain most of the gain: at scale factor 200 they save 73.8 s of the 95.0 s gap between the two engines (78%). At scale factor 300 they save 99.5 s, which is more than the whole gap of 98.4 s, so on the other 20 queries the two engines were level (CPU 273.6 s, GPU 274.7 s). The GPU was faster at both scale factors on nine queries (Q1, Q3, Q4, Q5, Q9, Q10, Q13, Q21 and Q22), and the CPU was faster at both on eight (Q2, Q6, Q11, Q12, Q15, Q17, Q19 and Q20), each under 20 s on the CPU worker. Q8, Q14, Q16 and Q18 were faster on the GPU at scale factor 200 only, and Q7 at scale factor 300 only. The last table of the section "What the customer gains" lists every query on which the GPU was faster.
+
+=== What the customer gains
+
+The tests compared CPU-only and GPU-accelerated Starburst on the same Iceberg tables in StorageGRID. The chart, tables and figures below show where the GPU gave a gain and where the CPU was as good or better.
+
+.GPU speed-up at each scale factor: CPU time divided by GPU time, with the GPU faster to the right of 1x.
+image::starburst-ra-gpu-speedup-by-scale-factor.png["Horizontal bar chart of the GPU speed-up, CPU time divided by GPU time, with a reference line at 1x on a log scale: sf100 0.94x (CPU 132.0 s, GPU 140.1 s), sf200 1.57x (CPU 262.3 s, GPU 167.3 s), sf300 1.33x (CPU 400.0 s, GPU 301.6 s). One worker each, 22 queries, results matched on every query."]
+
+
+.GPU value at a glance: CPU and GPU results on the same Iceberg tables.
+[width="100%",cols="31%,11%,11%,47%",options="header",]
+|===
+|Comparison >|CPU >|GPU |What it means
+|1 worker each, sf300, 22 queries >|400.0 s >|301.6 s |GPU 1.33 times faster, and faster on 10 of 22 queries
+|1 worker each, sf200, 22 queries >|262.3 s >|167.3 s |GPU 1.57 times faster, and faster on 13 of 22 queries
+|1 worker each, sf100, 22 queries >|132.0 s >|140.1 s |CPU 1.06 times faster (GPU 0.94 times as fast)
+|Query 9 alone, sf200, 1 worker each >|75.3 s >|11.4 s |GPU 6.58 times faster (5.00 times at sf300)
+|===
+
+.What the customer gets with StorageGRID and Starburst: one copy of the data, two engines, and the measured results.
+image::starburst-ra-gpu-value-map.png["Value map. Left: NetApp StorageGRID holds one copy of the data, Iceberg tables in open Parquet files, read by both engines with no data copy. Middle: Starburst Enterprise SEP 2026.6.0 with a CPU release (1 CPU worker) and a GPU release (1 NVIDIA A100 worker), results matched on 22 of 22 queries at each scale. Right: 1.57x faster at sf200, 1.33x faster at sf300, and 0.94x at sf100 where small data and short queries (Q2, Q6, Q11, Q12, Q15) favour the CPU."]
+
+At scale factor 300, one A100 was faster than one CPU worker on 10 of the 22 queries, and the CPU was faster on the other 12.
+
+.Per-query speed-up of one A100 over one CPU worker at scale factor 300.
+image::starburst-ra-gpu-speedup-sf300.png["Bar chart of the per-query speed-up at sf300, CPU time divided by GPU time on a log scale, one CPU worker against one A100 worker, mean of 2 runs. The GPU is faster on 10 of 22 queries: Q1 1.23x, Q3 1.08x, Q4 1.24x, Q5 1.57x, Q7 1.35x, Q9 5.00x, Q10 1.60x, Q13 3.62x, Q21 1.15x, Q22 1.22x. The CPU is faster on the other 12, for example Q2 0.43x, Q11 0.46x, Q15 0.58x, Q12 0.68x."]
+
+At scale factor 200, one A100 was faster than one CPU worker on 13 of the 22 queries, and the CPU was faster on the other nine.
+
+.Per-query speed-up of one A100 over one CPU worker at scale factor 200.
+image::starburst-ra-gpu-speedup-sf200.png["Bar chart of the per-query speed-up at sf200, CPU time divided by GPU time on a log scale, one CPU worker against one A100 worker, mean of 2 runs. The GPU is faster on 13 of 22 queries: Q1 1.31x, Q3 1.20x, Q4 1.28x, Q5 1.92x, Q8 1.11x, Q9 6.58x, Q10 1.98x, Q13 4.38x, Q14 1.14x, Q16 1.34x, Q18 1.12x, Q21 1.39x, Q22 1.60x. The CPU is faster on the other 9, for example Q12 0.58x and Q15 0.66x."]
+
+The following table lists every query on which the GPU was faster than the CPU at scale factor 200, at scale factor 300, or at both (mean of 2 runs). The speed-up is the CPU time divided by the GPU time. The GPU was faster at both scale factors on nine queries (Q1, Q3, Q4, Q5, Q9, Q10, Q13, Q21 and Q22). It was faster at scale factor 200 only on Q8, Q14, Q16 and Q18, and at scale factor 300 only on Q7. The CPU was faster at both scale factors on Q2, Q6, Q11, Q12, Q15, Q17, Q19 and Q20
+
+
+.Queries on which the GPU was faster than the CPU: time per query and speed-up at scale factors 200 and 300.
+[width="99%",cols="14%,10%,10%,10%,10%,10%,10%,26%",options="header",]
+|===
+|Query >|sf200 CPU (s) >|sf200 GPU (s) >|sf200 speed-up >|sf300 CPU (s) >|sf300 GPU (s) >|sf300 speed-up |GPU faster at
+|Q1 >|7.4 >|5.7 >|1.31 >|11.4 >|9.3 >|1.23 |sf200 and sf300
+|Q3 >|9.2 >|7.7 >|1.20 >|14.8 >|13.7 >|1.08 |sf200 and sf300
+|Q4 >|8.6 >|6.7 >|1.28 >|14.8 >|12.0 >|1.24 |sf200 and sf300
+|Q5 >|15.9 >|8.3 >|1.92 >|23.2 >|14.8 >|1.57 |sf200 and sf300
+|Q7 >|8.1 >|8.5 >|0.95 >|19.7 >|14.6 >|1.35 |sf300 only
+|Q8 >|9.8 >|8.8 >|1.11 >|14.9 >|16.2 >|0.92 |sf200 only
+|Q9 >|75.3 >|11.4 >|6.58 >|105.8 >|21.2 >|5.00 |sf200 and sf300
+|Q10 >|17.6 >|8.9 >|1.98 >|25.8 >|16.1 >|1.60 |sf200 and sf300
+|Q13 >|12.8 >|2.9 >|4.38 >|20.6 >|5.7 >|3.62 |sf200 and sf300
+|Q14 >|4.9 >|4.3 >|1.14 >|7.3 >|7.4 >|0.99 |sf200 only
+|Q16 >|3.2 >|2.3 >|1.34 >|4.8 >|6.0 >|0.80 |sf200 only
+|Q18 >|13.3 >|11.8 >|1.12 >|21.0 >|21.4 >|0.98 |sf200 only
+|Q21 >|31.4 >|22.6 >|1.39 >|46.4 >|40.2 >|1.15 |sf200 and sf300
+|Q22 >|3.2 >|2.0 >|1.60 >|5.4 >|4.4 >|1.22 |sf200 and sf300
+|===
+
+
+.When to run each engine: the workload, the engine that did better, and the evidence.
+[width="100%",cols="45%,10%,45%",options="header",]
+|===
+|Workload |Engine |Evidence in these tests
+|Large joins and aggregations on bigger tables (Q9, Q13, Q5 and Q10 at sf200 and sf300) |GPU |One A100 beat one CPU worker on each, from 1.57 to 6.58 times. The last table of the section "What the customer gains" lists every query on which the GPU was faster.
+|Small data (sf100) or short queries (under 20 s on the CPU worker: Q2, Q6, Q11, Q12, Q15, Q17, Q19 and Q20) |CPU |The CPU was as fast or faster at sf200 and sf300 (the GPU was 0.94 times as fast at sf100)
+|Any of the above |Either |Both engines read the same Iceberg copy in StorageGRID, so the choice needs no data copy
+|===
+
+The lab ran separate CPU and GPU releases and switched GPU execution on with the session property gpu_execution_enabled=true. It did not test automatic per-query routing between the two releases.
+
+*Limits known before purchase.* The CPU was faster on Q2, Q6, Q11, Q12, Q15, Q17, Q19 and Q20 at both scale factors. The test used one worker on each release, scale factors 100 to 300 and one query stream. It did not try other GPU models, more than one GPU for one query, several query streams, or data sets large enough to exceed the 38.87 GB GPU memory pool.
