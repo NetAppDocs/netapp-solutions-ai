@@ -2,7 +2,7 @@
 sidebar: sidebar
 permalink: data-analytics/starburst-ra-design-guidance.html
 keywords: design guidance, risk, uptime, scale, performance, starburst, storagegrid
-summary: Guidance grouped by the outcome you need: lower risk, higher uptime, scale, performance and speed of implementation.
+summary: Guidance grouped by the outcome you need, lower risk, higher uptime, scale, performance and speed of implementation.
 ---
 
 = Design guidance by outcome

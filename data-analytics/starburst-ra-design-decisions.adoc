@@ -2,7 +2,7 @@
 sidebar: sidebar
 permalink: data-analytics/starburst-ra-design-decisions.html
 keywords: design decisions, ilm, object lock, consistency level, sts, starburst, storagegrid
-summary: Each design decision to make before the first load: what we recommend, when to use it, why, and the tradeoff.
+summary: Each design decision to make before the first load, what we recommend, when to use it, why, and the tradeoff.
 ---
 
 = Design decisions

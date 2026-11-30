@@ -2,7 +2,7 @@
 sidebar: sidebar
 permalink: data-analytics/starburst-ra-appendix-c-deployment.html
 keywords: deployment, procedure, starburst, kubernetes, helm, storagegrid, ilm, sts
-summary: How the main lab was set up: NetApp StorageGRID first, then Starburst Enterprise on Kubernetes.
+summary: How the main lab was set up, NetApp StorageGRID first, then Starburst Enterprise on Kubernetes.
 ---
 
 = Appendix C. Deployment procedures

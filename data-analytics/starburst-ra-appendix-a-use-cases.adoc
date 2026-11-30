@@ -2,7 +2,7 @@
 sidebar: sidebar
 permalink: data-analytics/starburst-ra-appendix-a-use-cases.html
 keywords: use cases, test results, data mesh, data federation, multi-engine, lakeops, gpu, starburst, storagegrid
-summary: The evidence behind the recommendations: five use cases with their goals, design conditions, deployment procedure and results.
+summary: The evidence behind the recommendations, five use cases with their goals, design conditions, deployment procedure and results.
 ---
 
 = Appendix A. Supporting evidence: use cases and test results
