@@ -47,10 +47,10 @@ image::starburst-ra-data-mesh.png["Data mesh architecture: a wholesale lending a
 The steps are in the Deployment procedures section. The order matters, because ILM places an object when it is written.
 
 [arabic]
-. Run the pre-check: put a 2 MB object to a /data/ key and confirm the grid accepts it.
 . Confirm that the mesh catalog uses the Glue API metastore and the StorageGRID S3 endpoint.
 . Create the bucket sbntapmesh in Tenant Manager and set its consistency level to strong-global.
 . In Grid Manager create three ILM rules (iceberg-metadata, iceberg-data, iceberg-default), all with Dual commit, then policy iceberg-policy with that order. Simulate it, activate it and set the policy tag iceberg on the bucket before any data is loaded.
+. Run the pre-check: put a 2 MB object to a /data/ key in sbntapmesh and confirm the grid accepts it.
 . The lending team creates the schema and the table, and loads 1,500,000 rows with INSERT ... SELECT.
 . Create the roles wholesale_lending_analyst and retail_analyst, and grant SELECT and SHOW on the table to the wholesale role in the Starburst web UI or REST API.
 . Verify access (the analyst queries, the retail role is refused, INSERT and DROP are refused) and placement (metadata replicas, erasure-coded data file, same object from each site endpoint).
