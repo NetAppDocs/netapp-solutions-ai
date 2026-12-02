@@ -42,7 +42,7 @@ image::starburst-ra-recommended-architecture.png["Recommended architecture in th
 |Endpoint |One S3 and STS endpoint for all engines. |One HTTPS endpoint on a load-balancer HA group, with a certificate from your own CA.
 |ILM |Policy iceberg-policy with three rules (metadata, data, default). Metadata and files up to 1 MB keep a full copy per site, and larger data files are erasure coded 2{plus}1. |The same rules, active before the first load.
 |Object Lock and buckets |A golden bucket with Object Lock in Governance mode, and a separate unlocked bucket for working copies. |Object Lock on each golden bucket with a default retention, in the mode your retention rules need, and an unlocked bucket for working copies.
-|Identity and audit |One STS role per engine. The audit log recorded every S3 request. |One identity and STS role per engine, and the audit log shipped to storage the engines cannot write to.
+|Identity and audit |One STS role per engine. The audit log recorded successful S3 requests, not refused requests. |One identity and STS role per engine, and the audit log shipped to storage the engines cannot write to. Collect engine logs to monitor denied attempts.
 |Cache gateway (optional) |In the CPOC environment, one gateway node with a 1.86 TB cache, used in the TPC-DS and TPC-H runs. |Add only when storage reads limit the query.
 |===
 
