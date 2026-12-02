@@ -170,7 +170,7 @@ entries:
         url: /data-analytics/dremio-lakehouse-use-cases.html
       - title: "Conclusion"
         url: /data-analytics/dremio-lakehouse-conclusion.html
-  - title: "Best practice guidelines: Starburst on NetApp StorageGRID"
+  - title: "Starburst on NetApp StorageGRID Best Practices"
     pdf-filename: "Best Practice Guidelines Starburst on NetApp StorageGRID"
     entries:
       - title: "Executive summary"
@@ -187,7 +187,7 @@ entries:
         url: /data-analytics/starburst-ra-sizing-scaling.html
       - title: "Conclusion"
         url: /data-analytics/starburst-ra-conclusion.html
-      - title: "Appendix A. Supporting evidence: use cases and test results"
+      - title: "Appendix A. Use cases and test results"
         url: /data-analytics/starburst-ra-appendix-a-use-cases.html
       - title: "Appendix B. Technology requirements"
         url: /data-analytics/starburst-ra-appendix-b-technology.html
