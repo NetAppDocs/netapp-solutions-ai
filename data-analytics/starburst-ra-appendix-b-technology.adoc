@@ -1,0 +1,69 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-appendix-b-technology.html
+keywords: hardware, software, requirements, lab, cpoc, starburst, storagegrid
+summary: The hardware and software used in the main lab and in the CPOC environment.
+---
+
+= Appendix B. Technology requirements
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+This section covers the technology requirements for the Starburst Enterprise and NetApp StorageGRID solution.
+
+The tests in this guide ran in two environments. Use cases 1 to 4 (data mesh, data federation, multi-engine and LakeOps) ran in the main lab, on one Kubernetes cluster and one three-site NetApp StorageGRID grid. The GPU test ran in the NetApp CPOC environment, on its own RKE2 cluster and StorageGRID grid (see the CPOC network figure of the GPU use case in Appendix A). The two tables below list the hardware and the software that were used across all use cases. They describe the test environment and are not a sizing guide.
+
+== Lab hardware configurations
+
+The following table lists the lab hardware. The first five rows are the main environment: Starburst, LakeOps, Spark and the Spark Operator ran on the Kubernetes servers, and the table data was stored on the StorageGRID grid. The rows that start with "GPU test environment" are the second environment.
+
+
+.Lab hardware configuration.
+[width="100%",cols="50%,50%",options="header",]
+|===
+|Hardware |Quantity
+|Kubernetes worker server: 64 logical CPUs, 188 to 251 GiB memory, Ubuntu 22.04. |3
+|Admin host with kubectl, Helm, AWS CLI and python3: 64 logical CPUs, 219 GiB memory, Ubuntu 22.04. |1
+|NetApp StorageGRID SG5712 storage node appliance. |9 (3 per site)
+|NetApp StorageGRID SG100 appliance, used as an Admin Node (2) or a Gateway Node (1). |3 (1 per site)
+|NetApp StorageGRID virtual Admin Node (VM) at site DC1. |1
+|GPU test environment: NetApp StorageGRID Admin Node sg1000-3. |1
+|GPU test environment: NetApp StorageGRID all-flash storage nodes, six SGF6212 (sgf6212-1 to sgf6212-6) and three SGF6112 (sgf6112-10 to sgf6112-12). |9 (6 SGF6212, 3 SGF6112)
+|GPU test environment: NetApp StorageGRID Gateway Node sg1200-1 with a 1.86 TB cache, used in the cache runs. |1
+|GPU test environment, CPU baseline: four Lenovo SR630 servers (s1 to s4), each with 2 Xeon Gold 5218R CPUs (40 cores, 80 threads) and 755 GiB memory. The CPU worker ran on s2. |4 (s1 to s4)
+|GPU test environment, GPU node: NVIDIA DGX A100 (host s5) with 8 NVIDIA A100-SXM4-40GB GPUs (40 GB each), 2 AMD EPYC 7742 CPUs (128 cores), 1 TiB memory, Ubuntu 24.04 and NVIDIA driver 580.159.03. The GPU test used one of the eight GPUs. |1 (s5)
+|GPU test environment: NetApp AFF A250 (ONTAP 9.19.1) with a shared 1 TB FlexGroup volume (/poc/shared) exported over pNFS. |1
+|===
+
+== Software requirements
+
+The following table lists the software used in the tests. This guide targets Starburst Enterprise 2026.6.0 or later for every use case, as one version for the coordinator, the workers and LakeOps.The data mesh, data federation and multi-engine tests ran on Starburst Enterprise. LakeOps ran on Starburst Enterprise in its own namespace of the same cluster. The GPU test ran on Starburst Enterprise 2026.6.0 on the CPOC cluster. Its rows start with CPOC. Starburst states that 2026.6.0 covers the earlier versions.
+
+
+.Software requirements.
+[width="100%",cols="68%,32%",options="header",]
+|===
+|Software |Quantity
+|NetApp StorageGRID 12.1.0. |1 grid, 3 sites
+|Ubuntu Linux 22.04 on the Kubernetes servers and the admin host. |4 servers
+|Kubernetes 1.30.14 with containerd 2.2.1. |1 cluster
+|Starburst Enterprise: coordinator and workers (Helm chart starburst-enterprise). |1 coordinator, 2 workers
+|Starburst control plane: Starburst portal and the Glue API catalog. |1 deployment (2 portal replicas)
+|Starburst LakeOps on Starburst Enterprise (namespace lakeops): portal, LakeOps coordinator and workers (icehouse chart), and a catalog Starburst Enterprise. |1 portal, 1 LakeOps coordinator, 2 LakeOps workers, 1 catalog Starburst Enterprise coordinator, 2 catalog Starburst Enterprise workers
+|PostgreSQL 16, the LakeOps portal database (no persistent volume in the lab). |1
+|PostgreSQL, the live source in the data federation test (read-only role). |1
+|Apache Spark 3.5.9 with Iceberg 1.11.0 (container image) and Spark Operator 2.5.2. |1 image, 1 operator
+|Apache Flink 1.20.5. |1
+|Admin host tools: AWS CLI 2.31.31, kubectl 1.28.2, Helm 4.3.1 and python3 3.11. |1 host
+|CPOC GPU vs CPU test: PostgreSQL (deployment iceberg-pg, 20 Gi Longhorn volume) for the Iceberg JDBC catalog. |1
+|CPOC GPU vs CPU test: RKE2 v1.36.4{plus}rke2r1 with containerd 2.3.4 on RHEL 10.2, with the DGX A100 (s5, Ubuntu 24.04) added as an agent node. |1 cluster, 5 nodes
+|CPOC GPU vs CPU test: NetApp StorageGRID 12.1.0 (tenant POC5856, S3 endpoint `+https://cpoccloud.com:10443/+`). |1 grid
+|CPOC GPU vs CPU test: NVIDIA GPU Operator v26.7.2 with the host driver 580.159.03 (driver and container toolkit not managed by the operator, MIG manager disabled). |1 operator
+|CPOC GPU vs CPU test: Starburst Enterprise 2026.6.0 as two Helm releases: sep-cpu (CPU workers) and sep-gpu (GPU execution, one A100 per worker), with the hidden session property gpu_execution_enabled=true. |sep-cpu: 1 coordinator, 1 worker; sep-gpu: 1 coordinator, 1 worker
+|CPOC GPU vs CPU test: Iceberg JDBC catalog iceberg_nocache (PostgreSQL metadata) with the data in the StorageGRID bucket tpch-3tb-iceberg. |1 catalog
+|CPOC GPU vs CPU test driver: Python Trino client, the 22 TPC-H queries and the helper scripts that run the queries and compare the results. |1 host (the CPOC master)
+|===

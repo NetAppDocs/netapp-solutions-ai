@@ -1,0 +1,74 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-design-guidance.html
+keywords: design guidance, risk, uptime, scale, performance, starburst, storagegrid
+summary: Guidance grouped by the outcome you need, lower risk, higher uptime, scale, performance and speed of implementation.
+---
+
+= Design guidance by outcome
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+This section groups the guidance by the outcome you need. The table ties each outcome to the StorageGRID capability behind it and the lab evidence in Appendix A, and the lists that follow give the steps.
+
+
+.Outcomes, the StorageGRID capability behind each, and the lab evidence.
+[width="100%",cols="19%,35%,46%",options="header",]
+|===
+|Outcome |What StorageGRID provides |Evidence from the lab (Appendix A)
+|Lower risk |Object Lock on table files, and rights enforced per engine at the storage. |Object Lock refused the delete of a locked version and the shortening of its retention. Identity keys alone were refused on all five calls, and each of 7,801 audit-log requests was attributed to an engine.
+|Higher uptime |ILM places data and metadata at every site, and one endpoint serves them all. |ILM kept three replicas of each metadata file and erasure coded the 12.48 MB data file 2{plus}1 across the three sites. Clients at two site endpoints read the same object (3,802 B, same ETag).
+|Scale |One namespace up to one trillion objects and 800 PB, and automatic compaction of the files that tables produce. |Four parallel inserts caused no lost or doubled row. LakeOps compacted a table of 10 small files into 1 file, and a table of 36 data files and 12 delete files into 1 data file with the same 565 rows.
+|Performance |One Iceberg copy that CPU and GPU engines read directly, and a cache node for repeat reads. |One A100 finished 22 TPC-H queries 1.57 times faster than one 32-core CPU worker at scale factor 200 and 1.33 times faster at 300, and up to 6.58 times faster on a single query. The CPU was faster on eight queries.
+|Speed of implementation |One endpoint, one catalog and open Iceberg files, so each engine connects without an export job. |Starburst, Spark and Flink read and wrote one table in one bucket and returned the same count and sum. A table written by the CPU release was read by the GPU release.
+|===
+
+== Lower risk
+
+* *Create the storage before the data.* Create the bucket, the ILM rules and the policy, activate it and set the policy tag before the first load, because ILM places an object when it is written. Changing the tag later makes ILM re-evaluate existing objects, which takes time and load.
+* *Protect the golden copy with Object Lock.* Enable it when you create the bucket, because it cannot be added to an existing bucket. Set a default retention and check that versioning shows Enabled. A plain delete then adds only a delete marker and the locked version stays, so do not read an accepted delete as a failure of the lock.
+* *Choose Governance or Compliance to match your retention rules.* Use Compliance when a regulation or policy says nobody may delete the data or shorten its retention. No user can override it, and a period set too long cannot be shortened. Use Governance when you want protection from accidents and bad pipelines but still need a way out. A user with the bypass permission can override it, so give that permission to only a few administrators. In both modes, set the retention to no longer than you must keep the data.
+* *Plan the locked bucket before you lock it.* Object Lock locks every file Starburst writes, metadata included, so DROP TABLE and Iceberg maintenance cannot remove them until retention ends. The ILM policy for the bucket must keep two copies or one erasure coded copy, with a day-0 line and a forever line.
+* *Keep working copies in a separate unlocked bucket.* A branch bucket is not a backup, and Starburst could not use a table through a branch because the Iceberg metadata holds absolute paths to the base bucket. Make working copies with CTAS in the work bucket.
+* *Give every engine its own identity and enforce its rights at the storage.* Starburst roles do not protect the bucket, because anything with the bucket key can read or delete the files. Use an STS role and a bucket or group policy for each engine, use separate keys for the loader, Starburst and the readers, and keep the tenant admin key out of every engine.
+* *Use short-lived credentials, and cut off a caller by rotating or disabling its key.* An identity key alone can only call AssumeRole for a session of 15 to 60 minutes, and Spark and Flink renewed 15-minute sessions without failure. After a user was removed from a trust policy, new credentials were still issued for more than 10.5 minutes, so do not rely on a trust-policy change to cut off a caller.
+* *Grant at table level in Starburst.* Use the web UI or the REST API and grant to a role that matches a job. With iceberg.security=allow-all on the catalog, SQL GRANT ON TABLE fails.
+* *Keep the audit trail out of the engines' reach.* The audit log names the user, the role and the session of each request, but none of its (In the lab testing audit log - 27,999 lines ) recorded a refusal. Use the engine logs to see denials, and ship the audit log to storage the engines cannot write to.
+* *Use HTTPS and keep keys out of files.* Use a certificate from your own CA on the S3 endpoint, keep keys in Kubernetes secrets, never in values files, scripts or logs, and plan key rotation. Turn on Starburst authentication.
+
+== Higher uptime
+
+* *Choose the consistency level for the outage you need to survive.* Active/active sites keep data at every site, but the consistency level decides whether writes continue when a site is down. strong-global needs all sites reachable, so writes can fail during a site outage. For a table that must stay writable, use read-after-new-write or strong-site and test a write with one site down before production.
+* *Choose the erasure coding scheme for your site count.* EC 2{plus}1 over three sites survives the loss of one site, but it has no spare redundancy while that site is down, so repair a failed site before a second failure. Check the real file-size spread before you promise a capacity saving.
+* *Know the ingest behavior.* Dual commit acknowledges an upload after creating interim copies, before final ILM placement. Balanced attempts the specified ILM placement at ingest but can fall back to interim copies. Use Strict when the required placement must be completed before a write is acknowledged; otherwise, confirm final placement with an Object metadata lookup.
+* *Put every engine on one endpoint behind a load balancer.* Use one S3 and STS endpoint on a load-balancer HA group, not a single storage node, so the loss of one gateway node does not stop an engine.
+* *Change the ILM policy carefully.* Clone an active policy to change it, simulate it before you activate it, and read the activation history to see who changed what. Use one policy tag per bucket and change it rarely, in a quiet period.
+
+== Scale
+
+* *Match ILM to object size.* Match the exact bucket with equals, keep a 1 MB ( or larger size based on your environment ) threshold on the erasure coding rule, and put the most specific rule first and a catch-all last, because the first matching rule wins. Metadata and small files then keep full copies, one per site.
+* *Use one catalog and one table owner.* Point every engine at the same control-plane Glue catalog, create each table once from one engine, and use the same Iceberg version in all engines (1.11.0 in the lab).
+* *Plan for concurrent writers.* Conflicts happen at the commit, when two writers start from the same snapshot. The first commit wins and the other retries. Set commit.retry.num-retries on each writer, keep writes short, and test the writers together before production. In the lab, four parallel inserts from Starburst while Spark and Flink also wrote caused no lost or doubled row.
+* *Clean up orphaned files.* A failed or retried write leaves files that no snapshot uses, and an engine without delete rights leaves more. Flink, which had no delete right in the lab, left AccessDenied warnings and 5 temporary manifests of about 36 KB. Run remove_orphan_files with a retention longer than your longest write (7 days in this guide), or grant the engine delete on its own prefix.
+* *Maintain every table.* Run optimize, expire_snapshots and remove_orphan_files on a schedule. ILM keeps data forever, so space is freed only by this maintenance. Expiring snapshots removes time travel, so keep the snapshots for the window you need. Compact many small inserts, because files under the 1 MB threshold are stored as three full copies.
+* *Automate compaction with LakeOps.* Give it its own bucket and a key limited to that bucket, keep the key in a Kubernetes secret, and make the portal database persistent. The planner plans a table once, so restart the coordinator and workers together after you load a table. Expect delete files after row-level deletes: compaction applied the deletes, and the cleanup removed the leftover delete files after a second restart.
+
+== Performance
+
+* *Choose the engine by workload.* At scale factors 200 and 300 one A100 beat one 32-core CPU worker on large joins and aggregations (Q9 up to 6.58 times, Q13 up to 4.38 times). The CPU was as fast or faster on short queries and at scale factor 100 (0.94 times). Both engines read the same Iceberg copy, so you can run both and route each query to the better one.
+* *Size for GPU memory, not only for cores.* A query that needs more than the GPU memory pool fails on the GPU. The A100 pool in the lab was 38.87 GB. Check the data and join size against the pool of the card you plan to use.
+* *Turn GPU execution on, and check that it is on.* Set gpu-execution=true and experimental.force-single-node-query=true on the coordinator, task.gpu-execution.enabled=true on each worker, and request nvidia.com/gpu: 1 per worker. Do not set the worker property on the coordinator: Starburst Enterprise fails at startup. Use EXPLAIN ANALYZE to see which parts of a plan ran on the GPU. Label and taint the GPU node, so that only the GPU release runs there.
+* *Compare the same queries.* Compare row counts and a hash of the sorted rows on the queries both engines finished, and report any failed query next to the times.
+* *Add a cache node when storage reads limit the query.* In the lab, repeat reads came from the cache with identical results, but query times did not change because the workers were using about 31 of their 32 cores. Check worker CPU and storage node load before you add one.
+
+== Speed of implementation
+
+* *Build from the storage up.* Create the bucket, the ILM policy, the endpoint and the keys first, then the catalog and Starburst, then the other engines. Add the GPU node and LakeOps last. Each layer can be checked before the next one depends on it.
+* *Run the large-write pre-check on every new grid.* Put a 2 MB object to a data key before anything else, so that a network path that rejects large writes shows up before the first load.
+* *Check the pod network before you install the GPU release.* If the GPU host has several network interfaces, confirm that pods on every node can reach each other and the coordinator, and that the node tunnel uses the fast interface. Install only when every node is Ready.
+* *Check every Iceberg catalog against Starburst Enterprise before you upgrade production.* Starburst Enterprise rejected two catalogs that set s3.iam-role without s3.auth-type=IAM_ROLE, so the upgrade was rolled back. Adding the property is the expected fix. Run the same check before you move to 2026.6.0 or later.
+* *Try a new release in its own namespace.* LakeOps ran in its own namespace on Starburst Enterprise 2026.6.0 or later.

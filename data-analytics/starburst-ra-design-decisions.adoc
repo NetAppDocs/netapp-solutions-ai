@@ -1,0 +1,30 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-design-decisions.html
+keywords: design decisions, ilm, object lock, consistency level, sts, starburst, storagegrid
+summary: Each design decision to make before the first load, what we recommend, when to use it, why, and the tradeoff.
+---
+
+= Design decisions
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+Each row below is a decision to make before the first load: what we recommend, when to use it, why, and what it costs. ILM places an object when it is written, and Object Lock can only be enabled when a bucket is created, so settle these first.
+
+
+.Design decisions: what we recommend, when to use it, why, and the tradeoff.
+[width="100%",cols="15%,22%,19%,24%,20%",options="header",]
+|===
+|Decision |What we recommend |When to use it |Why |Tradeoff
+|Endpoint and namespace |One bucket per governed table set, and one HTTPS endpoint on a load-balancer HA group for every engine. |Several engines or sites read the same tables. |Every engine uses one table instead of per-site copies, with one place for certificates and access rules. Clients at two site endpoints read the same object (3,802 B, same ETag). |The endpoint becomes a shared dependency, so use an HA group and plan certificate renewal.
+|ILM placement |Keep metadata and files up to 1 MB as one full copy per site, and erasure code (2{plus}1) objects over 1 MB. |A three-site grid with small metadata files and large data files. |Erasure coding stores about 1.5 times the data against 3 times for full copies, and small objects gain little from it. ILM kept three replicas of each metadata file and erasure coded the 12.48 MB data file. |Set the policy before the first load: ILM places an object when it is written, and changing the tag later makes ILM re-evaluate existing objects. 2{plus}1 over three sites has no spare redundancy while one site is down.
+|Object Lock mode |Enable Object Lock when you create the golden bucket, with a default retention. Use Governance when a few administrators may need a way out, and Compliance when nobody may override. |Table files must survive an accidental delete, a bad pipeline or ransomware. |A locked version cannot be deleted or overwritten. In Governance mode a request to shorten the retention was refused, and a plain delete only added a delete marker. |Locked files, metadata included, cannot be removed until retention ends, so DROP TABLE and maintenance do not free space. Keep working copies in a separate unlocked bucket. A Compliance period set too long cannot be shortened.
+|Consistency level |Use strong-global when every site must see each write at once. Use read-after-new-write or strong-site when the table must stay writable with a site down. |Active/active sites. |The level decides how many sites take part in each write. The lab buckets used strong-global. |strong-global needs all sites reachable, so writes can fail during a site outage. Test a write with one site down before production.
+|Identity and STS |Give each engine its own identity and an STS role with the least rights it needs, with sessions of 15 to 60 minutes. Ship the audit log to storage the engines cannot write to. |Several engines share the data. |Identity keys alone were refused on all five calls, Spark and Flink renewed 15-minute sessions without failure, and each of 7,801 audit-log requests was attributed to an engine. |More roles to manage. A trust-policy change took more than 10.5 minutes to take effect, so cut off a caller by rotating or disabling its key. The audit log recorded no refusals, so use the engine logs to see denials.
+|Concurrent writers |Let Starburst, Spark and Flink write the same table with commit.retry.num-retries set on each writer. Create each table once from one engine, and use one Iceberg version in all engines (1.11.0 in the lab). |More than one engine writes the same table. |The first commit wins and the other retries. Four parallel inserts caused no lost or doubled row while Spark and Flink also wrote. |Failed or retried writes leave orphan files (11 orphan metadata files in one run, and 5 temporary manifests of about 36 KB from Flink). Run remove_orphan_files with a retention longer than your longest write (7 days in this guide).
+|Cache node |Add a gateway node with a cache volume only when storage reads limit the query. |The same files are read again and again, and the workers have spare CPU. |Repeat reads came from the cache with identical results. |Query times did not change in the lab, because the workers were using about 31 of their 32 cores. Check worker CPU first.
+|===

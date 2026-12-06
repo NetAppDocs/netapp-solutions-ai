@@ -1,0 +1,18 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-conclusion.html
+keywords: conclusion, starburst, storagegrid
+summary: Conclusion of the best practice guidelines for Starburst on NetApp StorageGRID.
+---
+
+= Conclusion
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+StorageGRID gives a Starburst lakehouse three capabilities that map to what customers ask for. ILM lowers the capacity cost and protects data without teams managing placement. Object Lock keeps the golden copy safe from deletion and overwrite. The global namespace lets every site and every engine use one table through one endpoint, with no copies to reconcile.
+
+The decisions that matter most are made before the first load: the ILM policy, Object Lock and its mode, the consistency level and the identity of each engine. Design decisions gives a setting, when to use it, a reason and the tradeoff for each. Design guidance by outcome groups the steps by risk, uptime, scale, performance and speed of implementation, and Sizing and scaling guidance gives the sizing inputs and the measured starting points. Appendix A gives the lab results behind them.

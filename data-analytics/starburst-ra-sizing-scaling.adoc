@@ -1,0 +1,54 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-sizing-scaling.html
+keywords: sizing, scaling, workers, throughput, p95, starburst, storagegrid
+summary: The inputs that size a Starburst and StorageGRID lakehouse, and how throughput and latency changed as CPU workers were added.
+---
+
+= Sizing and scaling guidance
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+Size from the workload, not from the data volume alone. The first table lists the inputs and where to start for each. The second table shows how throughput and latency changed as CPU workers were added, which you can use as a starting point for Starburst sizing. Values marked [Starburst to provide] come from Starburst sizing guidance.
+
+
+.Inputs that size a Starburst and StorageGRID lakehouse, and where to start for each.
+[width="100%",cols="26%,26%,48%",options="header",]
+|===
+|Sizing input |What it decides |Starting point
+|Concurrent query streams and the p95 you need |Number of CPU workers. |Use the scaling table below. With four streams, p95 fell from 125.4 s on one worker to 20.5 s on four.
+|Largest join or aggregation |Memory per worker, and GPU memory if you use GPUs. |Memory per worker: 80GB or more. A query that needs more than the GPU memory pool fails on the GPU, and the A100 pool in the lab was 38.87 GB.
+|Data volume and file size |StorageGRID capacity and the ILM size threshold. |Files up to 1 MB keep a full copy per site, and larger files are erasure coded 2{plus}1 (about 1.5 times the data against 3 times). Check your real file-size spread before you promise a capacity saving, and compact small files with LakeOps.
+|Sites and the failure you must survive |Number of sites, erasure coding scheme and consistency level. |2{plus}1 over three sites survives the loss of one site. Choose the consistency level as described in Design decisions.
+|Retention period |Object Lock mode, and the capacity that locked versions hold. |Set retention to no longer than you must keep the data. Locked files, metadata included, cannot be removed until it ends, so count them in capacity.
+|Engines and writers |STS roles, commit retries and maintenance. |One identity and STS role per engine, commit retries on each writer, and a maintenance schedule. Four parallel writers caused no lost or doubled row in the lab.
+|Repeat reads of the same data |Whether to add a cache node. |Add one only when storage reads limit the query. In the TPC-DS run the workers used about 31 of 32 cores and StorageGRID stayed below 14% CPU, so the workers set the limit.
+|===
+
+
+.CPU worker scaling on TPC-H scale factor 200: 22 queries on Iceberg tables in StorageGRID, each worker limited to 32 cores, one round at four streams.
+[width="99%",cols="15%,22%,20%,20%,23%",options="header",]
+|===
+|CPU workers |Queries per hour, 1 stream (two rounds) |Queries per hour, 4 streams |p95 at 4 streams (s) |Throughput vs 1 worker, 4 streams
+|1 |300 and 303 |352 |125.4 |1.0 times
+|2 |461 and 528 |663 |78.9 |1.9 times
+|3 |717 and 836 |1,108 |27.5 |3.1 times
+|4 |797 and 964 |1,330 |20.5 |3.8 times
+|===
+
+* *Add workers to scale compute.* Throughput rose with every worker added, with no change to the storage. The step from 3 to 4 workers gave 20% more throughput at four streams and 11% to 15% at one stream, so each added worker gives less. Add workers when p95 rises, and stop when the gain no longer justifies the cost.
+* *Read the one-worker row with care.* With four streams one worker was overloaded (p95 125.4 s), so 3.8 times overstates the gain from a lightly loaded start. At one stream, four workers gave 2.7 to 3.2 times the throughput of one.
+* *Add StorageGRID nodes and sites for capacity and throughput.* The endpoint and the tables stay the same. In the TPC-DS run the workers used about 31 of 32 cores while StorageGRID stayed below 14% CPU, so at that size the workers set the limit, not the storage.
+* *Watch the endpoint as workers grow.* All workers read through the same S3 endpoint, so check the throughput of the endpoint and the load-balancer HA group as you add workers. Starting points above four workers:
+* *Scale GPU compute by worker.* Each GPU worker uses one A100. The gain over one CPU worker depended on the data size: 0.94 times at scale factor 100, 1.57 times at 200 and 1.33 times at 300. Start with one GPU worker and check the join size against the 38.87 GB memory pool before you add more.
+
+Start sizing StorageGRID with performance. Size the grid around aggregate throughput for ingest and reads, the number of concurrent client streams, and the network bandwidth from clients through load balancers into the grid. Aggregate throughput comes from the number of storage nodes and sites, so the node count is the main lever. Spinning-disk nodes deliver strong sequential throughput at medium to large object sizes, so they can meet bandwidth targets when enough of them are deployed. All-flash nodes are only needed if latency targets or read concurrency go beyond what HDD can deliver. Hybrid nodes are a reasonable middle ground if the environment mixes throughput and latency needs. The ILM ingest behavior and the erasure-coding scheme can help performance. You can combine nodes with different performance characteristics with ILM rules to move data over time to create a solution with multiple performance tiers.
+
+Then size capacity on top of that performance baseline. Start from usable capacity: work back from the total data set, the growth rate over the planned life, and the protection overhead from the ILM policy. Erasure coding such as 4+2 or 6+3 adds about 1.5x, while three-copy replication adds 3x. Leave headroom so the grid can absorb a node loss and rebuild without running near full. Larger objects suit high-density spinning-disk nodes well, so an HDD/FLASH hybrid is usually a cost-effective choice for the bulk of the capacity. 
+
+For growth, scaling out by adding storage nodes increases capacity and throughput together and scales linearly, which makes it the usual path for a grid. Scaling up by adding expansion shelves to existing appliances is efficient when supported and space allows.
+

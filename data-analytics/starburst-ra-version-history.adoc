@@ -1,0 +1,17 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-version-history.html
+keywords: version history, starburst, storagegrid
+summary: Version history of the best practice guidelines for Starburst on NetApp StorageGRID.
+---
+
+= Version history
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+// TODO: <need to fill>, as in the source document.
+
+The version history will be added when the document is published.

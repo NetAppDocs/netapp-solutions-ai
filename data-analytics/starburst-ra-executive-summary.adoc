@@ -1,0 +1,23 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-executive-summary.html
+keywords: executive summary, starburst, storagegrid, iceberg, lakehouse
+summary: This reference architecture shows how to run Starburst Enterprise on Kubernetes with NetApp StorageGRID as the S3 object store, validated end to end with five use cases.
+---
+
+= Executive summary
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+Data lakehouse owners need one governed copy of their data that stays protected, stays available, grows without redesign and serves more than one engine. This reference architecture shows how to run Starburst Enterprise Platform on Kubernetes with NetApp StorageGRID as the S3 object store to meet those needs, and it has been validated end to end. Three StorageGRID capabilities carry most of the value: information lifecycle management (ILM), which decides where each object is stored and how it is protected as it is written; Object Lock, which stops table files from being deleted or overwritten until retention ends; and the global namespace, which presents several sites as one bucket and one endpoint. The design also works with NetApp ONTAP S3, apart from the features that only StorageGRID has. The Recommended architecture, Design decisions, Design guidance by outcome and Sizing and scaling guidance sections turn the lab results into a design you can deploy: what we recommend for production, the decision behind each setting, and how to size and grow it. Appendix A holds the evidence from five use cases:
+
+[arabic]
+. *Data mesh with StorageGRID global namespace and ILM policy*: One governed Iceberg table is published once, and other teams read it in place. Role-based access controls who sees it, ILM rules decide where it is stored, and no duplicate data is needed.
+. *Data federation in risk analytics*: One SQL query joins the Iceberg risk data on StorageGRID to a live PostgreSQL table. No ETL (Extract Transform Load) job and no copy is needed, and Object Lock keeps the risk data protected.
+. *Multi-engine access to one Iceberg data copy*: Starburst, Spark and Flink all read and write the same Iceberg table in one StorageGRID bucket. Each engine has its own rights and short-lived credentials, and the audit log names the engine that touched the data.
+. *Automatic table maintenance with Starburst LakeOps*: LakeOps merges small Iceberg files in its own StorageGRID bucket, using a key that works only for that bucket. In the lab, a table with 10 small files became 1 file. A second table with 36 inserts and 4 deletes also became 1 data file, with the same rows. LakeOps takes the grunt work out of Iceberg table maintenance.
+. *GPU-accelerated SQL analytics with StorageGRID*: Starburst runs the same SQL on NVIDIA GPUs against the same Iceberg copy in StorageGRID, with matching results. On TPC-H, one A100 finished the 22 queries 1.57 times faster than one 32-core CPU worker at scale factor 200 and 1.33 times faster at scale factor 300, and up to 6.58 times faster on a single query. It is observed GPU works well with complex joins, likes and aggregates, while CPUs still do well with subqueries.
