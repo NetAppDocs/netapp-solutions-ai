@@ -1,0 +1,57 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-appendix-c-deployment.html
+keywords: deployment, procedure, starburst, kubernetes, helm, storagegrid, ilm, sts
+summary: How the main lab was set up, NetApp StorageGRID first, then Starburst Enterprise on Kubernetes.
+---
+
+= Appendix C. Deployment procedures
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+This chapter describes how the main lab was set up: NetApp StorageGRID first, then Starburst Enterprise on Kubernetes. Do StorageGRID first, because ILM places an object when it is written. The buckets, the ILM rules and the active policy must exist before the first table is loaded. The use-case sections give the extra steps of each test, and the Technology requirements chapter lists the versions.
+
+The values are the main lab values (use cases 1 to 4): the S3 and STS endpoint is `+http://10.193.174.166:10444+` (plain HTTP) and the region is us-east-1. Use your own addresses, and use HTTPS in production. Access keys, the Starburst license and the registry credentials are not shown. Keep them in Kubernetes secrets and out of values files, documents and tickets.
+
+== Starburst setup
+
+Starburst runs on the Kubernetes cluster in three parts. The control plane (release starburst-control) holds the metastore and offers a Glue-compatible API, which the Iceberg catalogs use as their catalog service. Starburst Enterprise (release starburst) runs one coordinator and two workers. LakeOps runs in its own namespace, lakeops, on Starburst Enterprise. The catalogs are defined in the Helm values and applied with helm upgrade.
+
+Version. Use Starburst Enterprise 2026.6.0 or later for every use case.
+
+[arabic]
+. Check the prerequisites: a Kubernetes version supported by your Starburst release (see https://docs.starburst.io/latest/k8s/requirements.html#supported-kubernetes-versions[the supported Kubernetes requirements]; the main lab runs 1.30.14), Helm 3.2.4 or newer (the lab uses 4.3.1), an externally managed PostgreSQL for the backend databases (the lab runs it on the admin host, port 5432), a Harbor account for the Starburst images and a Starburst license. Label the nodes for the coordinator and for the workers (the lab uses the node labels coordinator and workers).
+. On the PostgreSQL server, create the database metastore for the control plane and the database and user for the Starburst Enterprise query insights. Create the Kubernetes secrets for the Harbor pull secret, the license and the database credentials.
+. Install the control plane with Helm: release starburst-control, chart starburst-portal, two replicas, metastore.enabled=true, persistence in the metastore database. Check that the service starburst-control answers on port 8080. The Glue API endpoint for the catalogs is `+http://starburst-control.default.svc.cluster.local:8080/api/v1/glue+`, with catalog id starburst-metastore.
+. Install Starburst Enterprise with Helm: release starburst, image harbor.starburstdata.net/starburstdata/starburst-enterprise, one coordinator and two workers on the labeled nodes (the coordinator requests 3 CPUs and 12 GiB), query.maxConcurrentQueries=3, the built-in access control and user database, insights stored in PostgreSQL, and Prometheus metrics on. The lab uses plain HTTP. Pin the image tag so that an upgrade is a deliberate change.
+. Wait until the coordinator and both workers are Running. Through a port-forward, call /v1/info: it must return HTTP 200, and the cluster must report 2 workers. Do the same check after every helm upgrade.
+. Add the Iceberg catalog mesh for the data mesh use case: the Glue metastore at the control plane endpoint, the StorageGRID S3 endpoint with path-style access and region us-east-1, and the access key of a StorageGRID user limited to the bucket sbntapmesh.
+. Add the PostgreSQL catalog risk_pg for the data federation use case. It connects with the read-only PostgreSQL role starburst_ro, so the database owner decides what Starburst can read. The lab also has the built-in tpcds, tpch and jmx catalogs.
+. Create the roles wholesale_lending_analyst and retail_analyst in the Starburst web UI or through the REST API. Grant SELECT and SHOW on the mesh table only to wholesale_lending_analyst; leave retail_analyst without access. S3 rights do not cover the catalog: a read-only identity was able to drop a table entry in the catalog, so limit catalog actions with Starburst access control. This catalog-level limit was not configured or tested in the multi-engine test.
+. For the multi-engine use case, build the Spark image (Spark 3.5.9 with Iceberg 1.11.0, the same Iceberg version as Starburst) and the Flink image (Flink 1.20.5 with the Iceberg and Hadoop S3 jars), push both to the registry and run them as pods in their own namespaces. Spark Operator 2.5.2 is installed in the namespace spark-operator, but the tests ran Spark as plain pods.
+. Install LakeOps in the namespace lakeops on Starburst Enterprise 2026.6.0 or later.
+
+Limits of this setup: the lab uses plain HTTP, and the LakeOps PostgreSQL has no persistent volume. Use HTTPS, persistent storage and a controlled upgrade path in production.
+
+== StorageGrid setup
+
+The grid has three sites (dc1, dc2 and dc3), and one tenant account holds all the buckets, groups and users. S3 and STS use one endpoint. The steps create the ILM placement first, then the buckets, then the groups and users that give each engine the least rights it needs.
+
+[arabic]
+. Check the grid and the endpoint. StorageGRID 12.0 or later is needed for STS AssumeRole (the lab runs 12.1.0). Check that S3 is enabled for the tenant and that the S3 endpoint answers, and note the tenant account id. STS uses the same endpoint and port as S3 (the lab: 10444). In production use HTTPS on a load balancer endpoint or an HA group of Gateway Nodes.
+. In Grid Manager, create three ILM rules, all with Dual commit: iceberg-metadata keeps one full copy at each site (3 replicas), iceberg-data places data files of 1 MB or more with erasure coding 2{plus}1 across the 3 sites, and iceberg-default is the catch-all that keeps one full copy at each site for small files and everything else.
+. Create the ILM policy iceberg-policy with the most specific rule first and the catch-all rule last. Simulate it, then activate it.
+. In Tenant Manager, create the buckets sbntapmesh (consistency level strong-global), mx-iceberg (no Object Lock) and lakeops-iceberg. Set the policy tag iceberg on sbntapmesh before the first load. Strong-global needs all sites to be reachable for a write to succeed.
+. Create the bucket risk-golden with Object Lock enabled and set the default retention (Governance, 1 day) before any data is loaded, and create the bucket risk-branch without Object Lock for working copies. Object Lock cannot be added to an existing bucket. Production would normally use Compliance mode with a longer period.
+. Run the pre-check: put a 2 MB object to a /data/ key and confirm that the grid accepts it and that the ILM policy places it as designed.
+. For the multi-engine use case, create the role groups mx-g-starburst, mx-g-spark, mx-g-flink and mx-g-reader and the group mx-g-caller. Each role group has an S3 group policy with the least rights on mx-iceberg (Starburst and Spark read, write and delete; Flink read and write, no delete; the reader read only) and an S3 trust policy that names the one user that may assume it with sts:AssumeRole. The role is the group, written as urn:sgws:identity::<account id>:group/<group name>. Give the role groups no management permissions and no members. mx-g-caller has no S3 access.
+. Create the four caller users mx-starburst, mx-spark, mx-flink and mx-reader, each a member of mx-g-caller only, with one access key each. Put each key in a Kubernetes secret. Check that each key alone is refused on list, put, get and delete.
+. For LakeOps, create a group with an S3 policy limited to the bucket lakeops-iceberg, a user in that group and an access key, and store the key in a Kubernetes secret in the namespace lakeops.
+. Prove STS with the AWS CLI before touching an engine: aws sts assume-role with --endpoint-url, --role-arn and --role-session-name returns a temporary key valid for 15 minutes to 12 hours. With that key, check the rights of each role, and check that a caller that asks for another engine's role is refused with AccessDenied.
+. Switch the audit log on and check that each request names the user, the assumed role and the session name.
+
+Keep these points in mind. AssumeRole is the only STS API on StorageGRID. A group membership change takes effect after a delay, so retest after a few minutes. A user removed from a trust policy could still get new credentials for more than 10.5 minutes, so cut off a caller by rotating or disabling its key. The audit log holds successful requests only, not refusals.

@@ -1,0 +1,52 @@
+---
+sidebar: sidebar
+permalink: data-analytics/starburst-ra-recommended-architecture.html
+keywords: recommended architecture, kubernetes, storagegrid, starburst, production
+summary: This section shows the architecture recommended for production and, beside each layer, what the lab used.
+---
+
+= Recommended architecture
+:hardbreaks:
+:nofooter:
+:icons: font
+:linkattrs:
+:imagesdir: ../media/
+
+[.lead]
+This section shows the architecture we recommend for production and, beside each layer, what the lab used. Compute and network are generic: use the hardware you already run Kubernetes on. The StorageGRID layer is specific, because the design decisions in the next section depend on it.  The following figure shows how the layers connect, and the two tables after it list them.
+
+.Recommended architecture: what the lab used and what we recommend for production.
+image::starburst-ra-recommended-architecture.png["Recommended architecture in three layers. Top layer, Kubernetes, compute and network: Kubernetes on any version Starburst supports, one coordinator with a shared catalog, CPU workers sized from the Sizing and scaling guidance, an optional GPU worker on a dedicated node, other engines such as Spark and Flink on the same catalog, LakeOps, and the cluster network. Middle layer: one HTTPS S3 and STS endpoint on a load-balancer HA group. Bottom layer, NetApp StorageGRID: a grid of three or more active sites (dc1, dc2 and dc3 in the lab) on all-flash nodes, ILM rules, Object Lock on each golden bucket plus an unlocked bucket for working copies, identity with one STS role per engine and an audit log, and an optional cache gateway. Each box states what the lab used and what we recommend for production."]
+
+
+.Compute, network and software layers: what the lab used and what we recommend for production.
+[width="100%",cols="19%,36%,45%",options="header",]
+|===
+|Layer |Used in the lab |Recommended for production
+|Kubernetes |Main lab (use cases 1 to 4): Kubernetes 1.30.14 on three Ubuntu 22.04 worker servers with 64 logical CPUs each, plus an admin host. GPU test (CPOC): RKE2 on four Lenovo SR630 servers (40 cores each), plus one NVIDIA DGX A100 for the GPU node. |Any Kubernetes version that Starburst https://docs.starburst.io/latest/k8s/requirements.html#supported-kubernetes-versions[supports] (1.26 to 1.37 in the Starburst requirements), with one Starburst pod per node.
+|Starburst version |Main lab: 482-e.1 (use cases 1 to 3) and 483.0.0 (LakeOps). CPOC: 2026.6.0 (GPU test). |Starburst Enterprise 2026.6.0 or later for every use case: one version for the coordinator, the workers and LakeOps.
+|Coordinator and catalog |In the main lab, one coordinator on Starburst Enterprise. The Starburst control plane Glue API catalog is shared by Starburst, Spark and Flink. |One coordinator on its own node, and one shared Glue API catalog for every engine. Coordinator size: Dedicated node with 64 to 256 GB RAM and 16 to 64 cores (chart default 60 Gi and 16 CPU)
+|CPU workers |Main lab: two workers. CPOC: one to four workers, each limited to 32 cores. |Number of workers from the Sizing and scaling guidance section. Memory per worker: Same node class, identical on every worker (chart default 100 Gi and 16 CPU)..
+|GPU worker (optional) |In the CPOC environment, one worker on the DGX A100, using one of its eight A100 40 GB GPUs (38.87 GB memory pool), on a node with a label and a taint. |A GPU worker sample uses 110 Gi, 14 CPU and one GPU. Blackwell or later generations are recommended.
+|Network |The cluster pod network across the nodes. Workers read from StorageGRID over S3. |Use the fastest interface for pod and S3 traffic. Before you install, check that pods on every node reach each other and the coordinator.
+|Other engines |In the main lab, Spark 3.5.9 and Flink 1.20.5 with Iceberg 1.11.0, on the same catalog and endpoint. PostgreSQL as a live source. |Add only the engines you use, on the same catalog and endpoint, with one Iceberg version.
+|LakeOps |In the main lab, LakeOps in its own namespace, with its own bucket and a key limited to that bucket. |The same: its own namespace, bucket and key, and a persistent portal database.
+|===
+
+
+.StorageGRID layer: what the lab used and what we recommend for production.
+[width="100%",cols="19%,36%,45%",options="header",]
+|===
+|StorageGRID layer |Used in the lab |Recommended for production
+|Grid |Main lab: three sites (DC1, DC2 and DC3), each with three SG5712 storage nodes and an SG100 appliance. GPU test (CPOC): three sites of all-flash SGF6212 and SGF6112 nodes. |Three or more active sites on all-flash nodes. Choose the site count, erasure coding scheme and replica placement together for the required failure tolerance; the three-site 2{plus}1 layout tolerates one site loss. Grow by adding nodes and sites.
+|Endpoint |One S3 and STS endpoint for all engines. |One HTTPS endpoint on a load-balancer HA group, with a certificate from your own CA.
+|ILM |Policy iceberg-policy with three rules (metadata, data, default). Metadata and files up to 1 MB keep a full copy per site, and larger data files are erasure coded 2{plus}1. |The same rules, active before the first load.
+|Object Lock and buckets |A golden bucket with Object Lock in Governance mode, and a separate unlocked bucket for working copies. |Object Lock on each golden bucket with a default retention, in the mode your retention rules need, and an unlocked bucket for working copies.
+|Identity and audit |One STS role per engine. The audit log recorded successful S3 requests, not refused requests. |One identity and STS role per engine, and the audit log shipped to storage the engines cannot write to. Collect engine logs to monitor denied attempts.
+|Cache gateway (optional) |In the CPOC environment, one gateway node with a 1.86 TB cache, used in the TPC-DS and TPC-H runs. |Add only when storage reads limit the query.
+|===
+
+The following figure shows the network of the main lab, where use cases 1 to 4 ran. The admin host and the three Kubernetes worker servers are on the lab network (10.63.150.0/24) and use the S3 endpoint of the three-site StorageGRID grid (10.193.174.166, port 10444). The GPU use case ran in the NetApp CPOC environment, shown in the CPOC network figure of the GPU use case in Appendix A.
+
+.Main lab network connectivity: Kubernetes servers, admin host and the three-site StorageGRID grid.
+image::starburst-ra-main-lab-network.png["Network connectivity of the main lab, where use cases 1 to 4 ran, drawn with NetApp network icons. A Kubernetes cluster (version 1.30.14, Ubuntu 22.04) holds the admin host (master, 10.63.150.131) and three worker servers on the lab network 10.63.150.0/24. The lab network reaches the S3 and STS endpoint `+http://10.193.174.166:10444+` of a three-site NetApp StorageGRID 12.1 grid named TME WAN grid. Each of the three sites (DC1, DC2, DC3) has three SG5712 storage nodes. DC1 also has an SG100 Admin Node and a virtual Admin Node, DC2 has an SG100 Admin Node and DC3 has an SG100 Gateway Node. The grid network has one subnet per site: 10.193.174.0/24, 10.193.204.0/24 and 10.193.205.0/24."]
